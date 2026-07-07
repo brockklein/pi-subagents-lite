@@ -27,7 +27,7 @@ const agents = new Map<string, AgentConfig>();
  * Set by setAgentScanDirs() during session_start.
  */
 let userAgentDir = "";
-let projectAgentDir = "";
+let projectAgentDirs: string[] = [];
 
 /** Options for registerAgents. */
 export interface RegisterAgentsOptions {
@@ -61,19 +61,19 @@ export function registerAgents(userAgents: Map<string, AgentConfig>, options?: R
  * Set the agent scan directories for on-demand discovery.
  * Called during session_start alongside scanAndRegisterAgents.
  */
-export function setAgentScanDirs(userDir: string, projectDir: string): void {
+export function setAgentScanDirs(userDir: string, projectDirs: string | string[]): void {
   userAgentDir = userDir;
-  projectAgentDir = projectDir;
+  projectAgentDirs = Array.isArray(projectDirs) ? projectDirs : [projectDirs];
 }
 
 /** Scan user and project agent directories, merge with defaults. Returns the merged Map. */
 async function scanAndMerge(options?: { disableDefaultAgents?: boolean }): Promise<Map<string, AgentConfig>> {
-  const [userAgents, projectAgents] = await Promise.all([
+  const [userAgents, projectAgentGroups] = await Promise.all([
     scanAgentFilesInDir(userAgentDir, "user"),
-    scanAgentFilesInDir(projectAgentDir, "project"),
+    Promise.all(projectAgentDirs.map((dir) => scanAgentFilesInDir(dir, "project"))),
   ]);
   const defaults = options?.disableDefaultAgents ? new Map<string, AgentConfig>() : DEFAULT_AGENTS;
-  return mergeAgents(defaults, userAgents, projectAgents);
+  return mergeAgents(defaults, userAgents, projectAgentGroups.flat());
 }
 /**
  * Scan the known agent directories and register any newly discovered agents

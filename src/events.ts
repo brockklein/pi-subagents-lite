@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_AGENTS } from "./agents/default-agents.js";
@@ -75,6 +77,79 @@ export function ensureManagerAndWidget(): void {
   }
 }
 
+function getProjectAgentDirs(cwd: string, homeDir: string): string[] {
+  return uniquePaths([
+    path.join(cwd, ".pi", "agents"),
+    ...getExtraAgentDirsFromEnv(),
+    ...getProjectLayerAgentDirs(cwd, homeDir),
+  ]);
+}
+
+function getExtraAgentDirsFromEnv(): string[] {
+  const raw = process.env.PI_SUBAGENTS_LITE_AGENT_DIRS;
+  if (!raw) return [];
+  return raw
+    .split(path.delimiter)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map(expandHome);
+}
+
+function getProjectLayerAgentDirs(cwd: string, homeDir: string): string[] {
+  const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homeDir, ".pi", "agent");
+  const projectsDir = path.join(agentDir, "projects");
+  const registryPath = path.join(projectsDir, "registry.json");
+  if (!fs.existsSync(registryPath)) return [];
+
+  try {
+    const raw = JSON.parse(fs.readFileSync(registryPath, "utf8")) as {
+      projects?: Array<{ id?: string; roots?: string[]; enabled?: boolean }>;
+    };
+    const realCwd = realPathOrResolve(cwd);
+    return (raw.projects ?? [])
+      .filter((project) => project.enabled !== false && project.id && Array.isArray(project.roots))
+      .filter((project) => project.roots!.some((root) => isPathWithin(realCwd, realPathOrResolve(expandHome(root)))))
+      .map((project) => path.join(projectsDir, project.id!, "agents"));
+  } catch {
+    return [];
+  }
+}
+
+function uniquePaths(paths: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const candidate of paths) {
+    const normalized = path.normalize(candidate);
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(normalized);
+  }
+  return result;
+}
+
+function expandHome(value: string): string {
+  if (value === "~") return os.homedir();
+  if (value.startsWith("~/")) return path.join(os.homedir(), value.slice(2));
+  return value;
+}
+
+function realPathOrResolve(value: string): string {
+  const abs = path.isAbsolute(value) ? value : path.resolve(value);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    return path.normalize(abs);
+  }
+}
+
+function isPathWithin(candidate: string, root: string): boolean {
+  const normalizedCandidate = path.normalize(candidate);
+  const normalizedRoot = path.normalize(root);
+  return normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(
+    normalizedRoot.endsWith(path.sep) ? normalizedRoot : `${normalizedRoot}${path.sep}`,
+  );
+}
+
 /**
  * Scan agent files from user and project directories, merge with defaults,
  * and register into the type registry.
@@ -82,21 +157,21 @@ export function ensureManagerAndWidget(): void {
 export async function scanAndRegisterAgents(ctx: ExtensionContext): Promise<void> {
   const homeDir = process.env.HOME || "";
   const userAgentDir = path.join(homeDir, ".pi", "agent", "agents");
-  const projectAgentDir = path.join(ctx.cwd, ".pi", "agents");
+  const projectAgentDirs = getProjectAgentDirs(ctx.cwd, homeDir);
 
   // Store scan dirs for on-demand discovery (agents added during the session)
-  setAgentScanDirs(userAgentDir, projectAgentDir);
+  setAgentScanDirs(userAgentDir, projectAgentDirs);
 
   const disableDefaults = getStore().agent.disableDefaultAgents;
 
-  const [userAgents, projectAgents] = await Promise.all([
+  const [userAgents, projectAgentGroups] = await Promise.all([
     scanAgentFilesInDir(userAgentDir, "user"),
-    scanAgentFilesInDir(projectAgentDir, "project"),
+    Promise.all(projectAgentDirs.map((dir) => scanAgentFilesInDir(dir, "project"))),
   ]);
 
   // Merge with defaults (skip defaults when disableDefaultAgents is on)
   const defaults = disableDefaults ? new Map() : DEFAULT_AGENTS;
-  const merged = mergeAgents(defaults, userAgents, projectAgents);
+  const merged = mergeAgents(defaults, userAgents, projectAgentGroups.flat());
 
   // Register into the type registry (skip re-adding defaults)
   registerAgents(merged, { disableDefaultAgents: disableDefaults });

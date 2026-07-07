@@ -122,9 +122,9 @@ The result nudges the LLM to wait for automatic notifications instead of polling
 
 ## Custom Agent Types
 
-Drop a `.md` file into `.pi/agents/` (project) or `~/.pi/agent/agents/` (global). Frontmatter configures the agent; the body is its system prompt. The `name` field (or filename) becomes the agent type and **auto-populates the `agent` parameter's enum** — no registration. Files added mid-session are picked up on the next call that references them.
+Drop a `.md` file into `.pi/agents/` (project), `~/.pi/agent/agents/` (global), a directory listed in `PI_SUBAGENTS_LITE_AGENT_DIRS`, or the matching project-layer directory at `~/.pi/agent/projects/<project-id>/agents/`. Frontmatter configures the agent; the body is its system prompt. The `name` field (or filename) becomes the agent type and **auto-populates the `agent` parameter's enum** — no registration. Files added mid-session are picked up on the next call that references them.
 
-Built-ins `general-purpose` and `Explore` are always available. **Project agents override user agents, which override built-ins.**
+Built-ins `general-purpose` and `Explore` are always available. **Project, extra-dir, and project-layer agents override user agents, which override built-ins.**
 
 ```markdown
 ---
